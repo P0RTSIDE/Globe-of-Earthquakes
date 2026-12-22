@@ -212,8 +212,9 @@ const mouse = new THREE.Vector2();
 
 // Earthquake data storage
 let earthquakeData = [];
-// Track frequency and magnitude data per location: { count: number, magnitudeSum: number, lat: number, lon: number, places: string[] }
+// Track frequency and magnitude data per location
 let locationDataMap = new Map();
+let listSortMode = 'magnitude';
 // Store all earthquake locations for better hover detection
 let allEarthquakeLocations = [];
 
@@ -227,6 +228,47 @@ function latLongToVector3(lat, lon, radius) {
   const y = radius * Math.cos(phi);
   
   return new THREE.Vector3(x, y, z);
+}
+
+function getLocationDataForCoords(lat, lon) {
+  const roundedLat = Math.round(lat * 2) / 2;
+  const roundedLon = Math.round(lon * 2) / 2;
+  return locationDataMap.get(`${roundedLat},${roundedLon}`) || null;
+}
+
+function addQuakeToLocationMap(quake) {
+  const roundedLat = Math.round(quake.lat * 2) / 2;
+  const roundedLon = Math.round(quake.lon * 2) / 2;
+  const key = `${roundedLat},${roundedLon}`;
+  const event = {
+    lat: quake.lat,
+    lon: quake.lon,
+    magnitude: quake.magnitude,
+    place: quake.place || '',
+    time: quake.time || null
+  };
+  const existing = locationDataMap.get(key);
+  if (existing) {
+    existing.count += 1;
+    existing.magnitudeSum += quake.magnitude;
+    existing.events.push(event);
+    if (event.time && (!existing.latestTime || event.time > existing.latestTime)) {
+      existing.latestTime = event.time;
+    }
+    if (quake.place && !existing.places.includes(quake.place)) {
+      existing.places.push(quake.place);
+    }
+  } else {
+    locationDataMap.set(key, {
+      count: 1,
+      magnitudeSum: quake.magnitude,
+      lat: roundedLat,
+      lon: roundedLon,
+      places: quake.place ? [quake.place] : [],
+      latestTime: event.time,
+      events: [event]
+    });
+  }
 }
 
 function focusCameraOnLatLon(lat, lon) {
@@ -453,28 +495,7 @@ async function fetchEarthquakeData() {
     // Build location data map (round coordinates to group nearby earthquakes)
     // Tracks both frequency (count) and magnitude sum for average calculation
     locationDataMap.clear();
-    earthquakeData.forEach(quake => {
-      const roundedLat = Math.round(quake.lat * 2) / 2;
-      const roundedLon = Math.round(quake.lon * 2) / 2;
-      const key = `${roundedLat},${roundedLon}`;
-      const existing = locationDataMap.get(key);
-      if (existing) {
-        existing.count += 1;
-        existing.magnitudeSum += quake.magnitude;
-        // Store unique place names
-        if (quake.place && !existing.places.includes(quake.place)) {
-          existing.places.push(quake.place);
-        }
-      } else {
-        locationDataMap.set(key, {
-          count: 1,
-          magnitudeSum: quake.magnitude,
-          lat: roundedLat,
-          lon: roundedLon,
-          places: quake.place ? [quake.place] : []
-        });
-      }
-    });
+    earthquakeData.forEach(addQuakeToLocationMap);
     
     updateInfoDisplay();
     deformSphere();
@@ -506,27 +527,7 @@ function createSampleData() {
   
   // Build location data map for sample data
   locationDataMap.clear();
-  earthquakeData.forEach(quake => {
-    const roundedLat = Math.round(quake.lat * 2) / 2;
-    const roundedLon = Math.round(quake.lon * 2) / 2;
-    const key = `${roundedLat},${roundedLon}`;
-    const existing = locationDataMap.get(key);
-    if (existing) {
-      existing.count += 1;
-      existing.magnitudeSum += quake.magnitude;
-      if (quake.place && !existing.places.includes(quake.place)) {
-        existing.places.push(quake.place);
-      }
-    } else {
-      locationDataMap.set(key, {
-        count: 1,
-        magnitudeSum: quake.magnitude,
-        lat: roundedLat,
-        lon: roundedLon,
-        places: quake.place ? [quake.place] : []
-      });
-    }
-  });
+  earthquakeData.forEach(addQuakeToLocationMap);
   
   updateInfoDisplay();
   deformSphere();
@@ -553,6 +554,17 @@ function formatDate(timestamp) {
   }
 }
 
+function formatFullDate(timestamp) {
+  if (!timestamp) return 'Date unknown';
+  return new Date(timestamp).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  });
+}
+
 // Get magnitude color for list items
 function getMagnitudeColorClass(magnitude) {
   if (magnitude < 3) return 'mag-low';
@@ -568,8 +580,12 @@ function updateEarthquakeList() {
   
   if (!listContent || !listCount) return;
   
-  // Sort earthquakes by magnitude (highest first)
-  const sortedQuakes = [...earthquakeData].sort((a, b) => b.magnitude - a.magnitude);
+  const sortedQuakes = [...earthquakeData].sort((a, b) => {
+    if (listSortMode === 'recent') {
+      return (b.time || 0) - (a.time || 0);
+    }
+    return b.magnitude - a.magnitude;
+  });
   
   listCount.textContent = sortedQuakes.length;
   
@@ -586,7 +602,7 @@ function updateEarthquakeList() {
     const lonDir = quake.lon >= 0 ? 'E' : 'W';
     
     return `
-      <div class="list-item ${magColorClass}" data-lat="${quake.lat}" data-lon="${quake.lon}">
+      <div class="list-item ${magColorClass}" data-lat="${quake.lat}" data-lon="${quake.lon}" data-time="${quake.time || ''}" data-magnitude="${quake.magnitude}">
         <div class="list-item-header">
           <span class="list-magnitude">${quake.magnitude.toFixed(1)}</span>
           <span class="list-time">${timeAgo}</span>
@@ -602,7 +618,18 @@ function updateEarthquakeList() {
     item.addEventListener('click', () => {
       const lat = parseFloat(item.dataset.lat);
       const lon = parseFloat(item.dataset.lon);
-      focusCameraOnLatLon(lat, lon);
+      const time = item.dataset.time ? Number(item.dataset.time) : null;
+      const magnitude = parseFloat(item.dataset.magnitude);
+      const locationData = getLocationDataForCoords(lat, lon);
+      if (locationData) {
+        focusCameraOnLatLon(locationData.lat, locationData.lon);
+        showLocationModal(locationData, { selectedTime: time, selectedMagnitude: magnitude });
+      } else {
+        focusCameraOnLatLon(lat, lon);
+      }
+      if (tooltip) {
+        tooltip.style.display = 'none';
+      }
     });
     
     item.addEventListener('mouseenter', () => {
@@ -740,6 +767,10 @@ function updateTooltip(event) {
           <span class="tooltip-label">Average strength</span>
           <span class="tooltip-value">${avgMagnitude.toFixed(1)}</span>
         </div>
+        <div class="tooltip-row">
+          <span class="tooltip-label">Latest</span>
+          <span class="tooltip-value">${data.latestTime ? formatDate(data.latestTime) : 'Unknown'}</span>
+        </div>
       `;
       
       // Position tooltip near mouse, but keep it on screen
@@ -809,7 +840,7 @@ function formatPlaceName(places, lat, lon) {
   return { title, extras };
 }
 
-function showLocationModal(locationData) {
+function showLocationModal(locationData, selectedEvent = null) {
   const avgMagnitude = locationData.magnitudeSum / locationData.count;
   const frequency = locationData.count;
   const latDir = locationData.lat >= 0 ? 'N' : 'S';
@@ -819,10 +850,30 @@ function showLocationModal(locationData) {
   const extrasHtml = extras.length
     ? `<p class="location-extras">${extras.map((item) => escapeHtml(item)).join('<br>')}</p>`
     : '';
+
+  const events = [...(locationData.events || [])].sort((a, b) => (b.time || 0) - (a.time || 0));
+  const featuredTime = selectedEvent?.selectedTime || locationData.latestTime;
+  const whenLabel = featuredTime
+    ? `${formatFullDate(featuredTime)} (${formatDate(featuredTime)})`
+    : 'Date unknown';
+  const eventsHtml = events.length
+    ? `<ul class="location-events">${events.map((event) => {
+        const isSelected = selectedEvent
+          && selectedEvent.selectedTime === event.time
+          && Number(selectedEvent.selectedMagnitude) === Number(event.magnitude);
+        return `
+          <li class="location-event${isSelected ? ' selected' : ''}">
+            <span class="location-event-mag">${Number(event.magnitude).toFixed(1)}</span>
+            <span class="location-event-date">${escapeHtml(formatFullDate(event.time))}</span>
+          </li>
+        `;
+      }).join('')}</ul>`
+    : '';
   
   modalBody.innerHTML = `
     <h2 class="location-place">${escapeHtml(title)}</h2>
     <p class="location-coords">${escapeHtml(coords)}</p>
+    <p class="location-when">${escapeHtml(whenLabel)}</p>
     ${extrasHtml}
     <div class="location-stats">
       <div class="location-stat">
@@ -834,6 +885,7 @@ function showLocationModal(locationData) {
         <span class="location-stat-value">${avgMagnitude.toFixed(1)}</span>
       </div>
     </div>
+    ${eventsHtml}
   `;
   
   const card = locationModal.querySelector('.modal-content');
@@ -1115,6 +1167,7 @@ if (document.readyState === 'loading') {
     windowManager.openWindow('info');
     windowManager.adjustInstructionsPosition();
     initInstructionsClose();
+    initListSort();
     initAcknowledgmentsModal();
   });
 } else {
@@ -1122,7 +1175,24 @@ if (document.readyState === 'loading') {
   windowManager.openWindow('info');
   windowManager.adjustInstructionsPosition();
   initInstructionsClose();
+  initListSort();
   initAcknowledgmentsModal();
+}
+
+function initListSort() {
+  const magnitudeBtn = document.getElementById('sortByMagnitudeBtn');
+  const recentBtn = document.getElementById('sortByRecentBtn');
+  if (!magnitudeBtn || !recentBtn) return;
+
+  const setSortMode = (mode) => {
+    listSortMode = mode;
+    magnitudeBtn.classList.toggle('active', mode === 'magnitude');
+    recentBtn.classList.toggle('active', mode === 'recent');
+    updateEarthquakeList();
+  };
+
+  magnitudeBtn.addEventListener('click', () => setSortMode('magnitude'));
+  recentBtn.addEventListener('click', () => setSortMode('recent'));
 }
 
 function initInstructionsClose() {
