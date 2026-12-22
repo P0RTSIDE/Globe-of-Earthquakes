@@ -565,6 +565,16 @@ function formatFullDate(timestamp) {
   });
 }
 
+function formatWhen(timestamp) {
+  if (!timestamp) return 'Date unknown';
+  const full = formatFullDate(timestamp);
+  const ageMs = Date.now() - timestamp;
+  if (ageMs >= 0 && ageMs < 7 * 86400000) {
+    return `${full} (${formatDate(timestamp)})`;
+  }
+  return full;
+}
+
 // Get magnitude color for list items
 function getMagnitudeColorClass(magnitude) {
   if (magnitude < 3) return 'mag-low';
@@ -853,9 +863,7 @@ function showLocationModal(locationData, selectedEvent = null) {
 
   const events = [...(locationData.events || [])].sort((a, b) => (b.time || 0) - (a.time || 0));
   const featuredTime = selectedEvent?.selectedTime || locationData.latestTime;
-  const whenLabel = featuredTime
-    ? `${formatFullDate(featuredTime)} (${formatDate(featuredTime)})`
-    : 'Date unknown';
+  const whenLabel = formatWhen(featuredTime);
   const eventsHtml = events.length
     ? `<ul class="location-events">${events.map((event) => {
         const isSelected = selectedEvent
