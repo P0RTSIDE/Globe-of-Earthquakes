@@ -633,7 +633,12 @@ function updateEarthquakeList() {
       const locationData = getLocationDataForCoords(lat, lon);
       if (locationData) {
         focusCameraOnLatLon(locationData.lat, locationData.lon);
-        showLocationModal(locationData, { selectedTime: time, selectedMagnitude: magnitude });
+        const nearbyEvents = collectNearbyEvents(lat, lon);
+        showLocationModal(locationData, {
+          selectedTime: time,
+          selectedMagnitude: magnitude,
+          selectedKey: eventKey({ time, magnitude, lat, lon })
+        }, nearbyEvents);
       } else {
         focusCameraOnLatLon(lat, lon);
       }
@@ -850,34 +855,104 @@ function formatPlaceName(places, lat, lon) {
   return { title, extras };
 }
 
-function showLocationModal(locationData, selectedEvent = null) {
-  const avgMagnitude = locationData.magnitudeSum / locationData.count;
-  const frequency = locationData.count;
-  const latDir = locationData.lat >= 0 ? 'N' : 'S';
-  const lonDir = locationData.lon >= 0 ? 'E' : 'W';
-  const coords = `${Math.abs(locationData.lat).toFixed(2)}°${latDir}, ${Math.abs(locationData.lon).toFixed(2)}°${lonDir}`;
-  const { title, extras } = formatPlaceName(locationData.places, locationData.lat, locationData.lon);
-  const extrasHtml = extras.length
-    ? `<p class="location-extras">${extras.map((item) => escapeHtml(item)).join('<br>')}</p>`
-    : '';
+const NEARBY_EVENT_DEGREES = 1.5;
 
-  const events = [...(locationData.events || [])].sort((a, b) => (b.time || 0) - (a.time || 0));
-  const featuredTime = selectedEvent?.selectedTime || locationData.latestTime;
-  const whenLabel = formatWhen(featuredTime);
-  const eventsHtml = events.length
-    ? `<ul class="location-events">${events.map((event) => {
-        const isSelected = selectedEvent
-          && selectedEvent.selectedTime === event.time
-          && Number(selectedEvent.selectedMagnitude) === Number(event.magnitude);
+function eventKey(event) {
+  return `${event.time || 0}|${event.magnitude}|${event.lat}|${event.lon}`;
+}
+
+function eventsMatch(event, selectedEvent) {
+  if (!event || !selectedEvent) return false;
+  if (selectedEvent.selectedKey) return eventKey(event) === selectedEvent.selectedKey;
+  return selectedEvent.selectedTime === event.time
+    && Number(selectedEvent.selectedMagnitude) === Number(event.magnitude);
+}
+
+function formatEventPlace(event) {
+  if (event?.place) return event.place;
+  const latDir = event.lat >= 0 ? 'N' : 'S';
+  const lonDir = event.lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(event.lat).toFixed(2)}°${latDir}, ${Math.abs(event.lon).toFixed(2)}°${lonDir}`;
+}
+
+function collectNearbyEvents(lat, lon) {
+  const nearby = [];
+  const seen = new Set();
+  locationDataMap.forEach((data) => {
+    const clusterDistance = Math.sqrt(
+      Math.pow(data.lat - lat, 2) + Math.pow(data.lon - lon, 2)
+    );
+    (data.events || []).forEach((event) => {
+      const eventDistance = Math.sqrt(
+        Math.pow(event.lat - lat, 2) + Math.pow(event.lon - lon, 2)
+      );
+      if (clusterDistance > NEARBY_EVENT_DEGREES && eventDistance > NEARBY_EVENT_DEGREES) return;
+      const key = eventKey(event);
+      if (seen.has(key)) return;
+      seen.add(key);
+      nearby.push(event);
+    });
+  });
+  return nearby.sort((a, b) => (b.time || 0) - (a.time || 0));
+}
+
+function showLocationModal(locationData, selectedEvent = null, nearbyEvents = null) {
+  const events = nearbyEvents && nearbyEvents.length
+    ? nearbyEvents
+    : collectNearbyEvents(locationData.lat, locationData.lon);
+  const selected = events.find((event) => eventsMatch(event, selectedEvent)) || null;
+  const frequency = events.length || locationData.count;
+  const avgMagnitude = events.length
+    ? events.reduce((sum, event) => sum + event.magnitude, 0) / events.length
+    : locationData.magnitudeSum / locationData.count;
+
+  const focusLat = selected ? selected.lat : locationData.lat;
+  const focusLon = selected ? selected.lon : locationData.lon;
+  const latDir = focusLat >= 0 ? 'N' : 'S';
+  const lonDir = focusLon >= 0 ? 'E' : 'W';
+  const coords = `${Math.abs(focusLat).toFixed(2)}°${latDir}, ${Math.abs(focusLon).toFixed(2)}°${lonDir}`;
+
+  let title;
+  let extrasHtml = '';
+  if (selected) {
+    title = formatEventPlace(selected);
+  } else {
+    const named = formatPlaceName(locationData.places, locationData.lat, locationData.lon);
+    title = named.title;
+    extrasHtml = named.extras.length
+      ? `<p class="location-extras">${named.extras.map((item) => escapeHtml(item)).join('<br>')}</p>`
+      : '';
+  }
+
+  const featuredTime = selected?.time || locationData.latestTime;
+  const whenLabel = selected || events.length <= 1
+    ? formatWhen(featuredTime)
+    : `${frequency} nearby quakes. Choose one below.`;
+
+  const pickerHtml = events.length > 1
+    ? `
+      <p class="location-picker-label">Nearby quakes</p>
+      <ul class="location-events">${events.map((event) => {
+        const isSelected = selected && eventKey(event) === eventKey(selected);
         return `
-          <li class="location-event${isSelected ? ' selected' : ''}">
-            <span class="location-event-mag">${Number(event.magnitude).toFixed(1)}</span>
-            <span class="location-event-date">${escapeHtml(formatFullDate(event.time))}</span>
+          <li>
+            <button type="button" class="location-event${isSelected ? ' selected' : ''}" data-event-key="${escapeHtml(eventKey(event))}">
+              <span class="location-event-mag">${Number(event.magnitude).toFixed(1)}</span>
+              <span class="location-event-meta">
+                <span class="location-event-date">${escapeHtml(formatFullDate(event.time))}</span>
+                <span class="location-event-place">${escapeHtml(formatEventPlace(event))}</span>
+              </span>
+            </button>
           </li>
         `;
-      }).join('')}</ul>`
+      }).join('')}</ul>
+    `
     : '';
-  
+
+  const strengthLabel = selected ? 'Strength' : 'Average strength';
+  const strengthValue = selected ? selected.magnitude.toFixed(1) : avgMagnitude.toFixed(1);
+  const countLabel = events.length > 1 ? 'Quakes nearby' : 'Quakes here';
+
   modalBody.innerHTML = `
     <h2 class="location-place">${escapeHtml(title)}</h2>
     <p class="location-coords">${escapeHtml(coords)}</p>
@@ -885,21 +960,37 @@ function showLocationModal(locationData, selectedEvent = null) {
     ${extrasHtml}
     <div class="location-stats">
       <div class="location-stat">
-        <span class="location-stat-label">Quakes here</span>
+        <span class="location-stat-label">${countLabel}</span>
         <span class="location-stat-value">${frequency}</span>
       </div>
       <div class="location-stat">
-        <span class="location-stat-label">Average strength</span>
-        <span class="location-stat-value">${avgMagnitude.toFixed(1)}</span>
+        <span class="location-stat-label">${strengthLabel}</span>
+        <span class="location-stat-value">${strengthValue}</span>
       </div>
     </div>
-    ${eventsHtml}
+    ${pickerHtml}
   `;
-  
+
+  modalBody.querySelectorAll('.location-event').forEach((button) => {
+    button.addEventListener('click', () => {
+      const next = events.find((event) => eventKey(event) === button.dataset.eventKey);
+      if (!next) return;
+      showLocationModal(locationData, {
+        selectedKey: eventKey(next),
+        selectedTime: next.time,
+        selectedMagnitude: next.magnitude
+      }, events);
+      focusCameraOnLatLon(next.lat, next.lon);
+    });
+  });
+
+  const alreadyOpen = locationModal.style.display === 'flex';
   const card = locationModal.querySelector('.modal-content');
   locationModal.style.display = 'flex';
-  gsap.fromTo(locationModal, { opacity: 0 }, { opacity: 1, duration: 0.18 });
-  gsap.fromTo(card, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.28, ease: "power2.out" });
+  if (!alreadyOpen) {
+    gsap.fromTo(locationModal, { opacity: 0 }, { opacity: 1, duration: 0.18 });
+    gsap.fromTo(card, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.28, ease: "power2.out" });
+  }
 }
 
 function hideLocationModal() {
@@ -945,11 +1036,12 @@ function handleEarthquakeClick(event) {
   const intersects = raycaster.intersectObjects(allTargets);
   
   let closestLocation = null;
-  const zoneHit = intersects.find(i => {
+  const zoneHits = intersects.filter(i => {
     if (!i.object.userData?.locationData || !isWithinVisibleGradient(i)) return false;
     i.object.getWorldPosition(_circleWorldPos);
     return isOnVisibleHemisphere(_circleWorldPos);
   });
+  const zoneHit = zoneHits[0];
   if (zoneHit) {
     closestLocation = { data: zoneHit.object.userData.locationData };
   } else if (intersects.length > 0 && intersects[0].object === mesh) {
@@ -976,7 +1068,13 @@ function handleEarthquakeClick(event) {
   }
   
   if (closestLocation) {
-    showLocationModal(closestLocation.data);
+    const nearbyEvents = collectNearbyEvents(closestLocation.data.lat, closestLocation.data.lon);
+    const onlyEvent = nearbyEvents.length === 1 ? nearbyEvents[0] : null;
+    showLocationModal(
+      closestLocation.data,
+      onlyEvent ? { selectedKey: eventKey(onlyEvent) } : null,
+      nearbyEvents
+    );
   }
   
   isDragging = false;

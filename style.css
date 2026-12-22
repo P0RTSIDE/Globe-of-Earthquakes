@@ -706,6 +706,10 @@ nav ul{
   border-bottom: 1px solid rgba(255, 215, 0, 0.18);
 }
 
+.location-card {
+  max-width: 480px;
+}
+
 .location-card .modal-body {
   color: #fff;
 }
@@ -734,26 +738,47 @@ nav ul{
   line-height: 1.4;
 }
 
+.location-picker-label {
+  margin: 0.95rem 0 0.15rem;
+  color: rgba(255, 255, 255, 0.58);
+  font-family: 'Barlow Semi Condensed', sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
 .location-events {
-  margin: 0.85rem 0 0;
+  margin: 0.35rem 0 0;
   padding: 0;
   list-style: none;
-  max-height: 11.5rem;
+  max-height: 13.5rem;
   overflow-y: auto;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .location-event {
+  width: 100%;
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 0.75rem;
-  padding: 0.55rem 0.15rem;
+  padding: 0.6rem 0.2rem;
+  border: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
 }
 
-.location-event:last-child {
+.location-event:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.location-events li:last-child .location-event {
   border-bottom: none;
 }
 
@@ -769,10 +794,26 @@ nav ul{
   min-width: 2.1rem;
 }
 
+.location-event-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
 .location-event-date {
-  color: rgba(255, 255, 255, 0.78);
+  color: rgba(255, 255, 255, 0.82);
   text-align: right;
 }
+
+.location-event-place {
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 0.75rem;
+  text-align: right;
+  line-height: 1.35;
+}
+
 
 .location-extras {
   margin: -0.5rem 0 1.1rem;
